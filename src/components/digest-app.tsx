@@ -25,7 +25,6 @@ const DigestCharts = lazy(() => import("@/components/digest-charts").then((m) =>
 type Mode = "day" | "week" | "month" | "custom";
 type ReadFilter = "all" | "unread" | "read";
 const MAX_PDF = 40;
-const PAGE = 60;
 const SOURCES: { id: DigestSource; label: string }[] = [
   { id: "pib", label: "PIB" }, { id: "mea", label: "MEA" }, { id: "bilateral", label: "Bilaterals" }, { id: "air", label: "AIR" },
 ];
@@ -66,7 +65,6 @@ export function DigestApp() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [reader, setReader] = useState<ReleaseArticle | null>(null);
   const [showCharts, setShowCharts] = useState(false);
-  const [visible, setVisible] = useState(PAGE);
   const [readTick, setReadTick] = useState(0);
   const [hlTick, setHlTick] = useState(0);
   const search = useDeferredValue(q.trim().toLowerCase());
@@ -93,7 +91,6 @@ export function DigestApp() {
       return true;
     });
   }, [list.data, desk, search, readFilter, source, readTick]);
-  const page = shown.slice(0, visible);
   const trackDay = mode === "day" ? from : today;
   const stats = useMemo(() => dayStats(source, trackDay), [source, trackDay, readTick, list.data]);
   useEffect(() => {
@@ -123,7 +120,7 @@ export function DigestApp() {
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not open"),
   });
   const toggle = (id: string) => setPicked((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else if (next.size < MAX_PDF) next.add(id); return next; });
-  const step = (dir: number) => { setVisible(PAGE); if (mode === "month") setFocus(shiftMonth(focus, dir)); else setFocus(shiftIsoDate(focus, dir * (mode === "week" ? 7 : 1))); };
+  const step = (dir: number) => { if (mode === "month") setFocus(shiftMonth(focus, dir)); else setFocus(shiftIsoDate(focus, dir * (mode === "week" ? 7 : 1))); };
   const dateLabel = mode === "month" ? formatMonthLabel(Number(focus.slice(0, 4)), Number(focus.slice(5, 7))) : formatDisplayDate(from);
   const readerHighlights = reader ? getHighlights(source, reader.prid) : [];
   return (
@@ -142,14 +139,14 @@ export function DigestApp() {
       </header>
       <nav className="mb-4 flex gap-1 rounded-lg bg-bg-warm p-1">
         {SOURCES.map((s) => (
-          <button key={s.id} type="button" onClick={() => { setSource(s.id); setPicked(new Set()); setDesk(ALL_DESK); setVisible(PAGE); setShowCharts(false); setReadFilter("all"); }} className={cn("h-9 flex-1 rounded-md text-sm font-medium transition-colors", source === s.id ? "bg-surface text-ink shadow-[var(--shadow-border)]" : "text-muted hover:text-ink")}>
+          <button key={s.id} type="button" onClick={() => { setSource(s.id); setPicked(new Set()); setDesk(ALL_DESK); setShowCharts(false); setReadFilter("all"); }} className={cn("h-9 flex-1 rounded-md text-sm font-medium transition-colors", source === s.id ? "bg-surface text-ink shadow-[var(--shadow-border)]" : "text-muted hover:text-ink")}>
             {s.label}
           </button>
         ))}
       </nav>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {(["day", "week", "month", "custom"] as Mode[]).map((m) => (
-          <button key={m} type="button" onClick={() => { setMode(m); setVisible(PAGE); }} className={cn("rounded-full px-3 py-1 text-xs font-medium capitalize", mode === m ? "bg-ink text-paper" : "text-muted hover:bg-accent-soft")}>{m}</button>
+          <button key={m} type="button" onClick={() => { setMode(m); }} className={cn("rounded-full px-3 py-1 text-xs font-medium capitalize", mode === m ? "bg-ink text-paper" : "text-muted hover:bg-accent-soft")}>{m}</button>
         ))}
         {mode !== "custom" ? (
           <div className="ml-auto flex items-center gap-1">
@@ -192,7 +189,7 @@ export function DigestApp() {
                 <button
                   key={f}
                   type="button"
-                  onClick={() => { setReadFilter(f); setVisible(PAGE); }}
+                  onClick={() => { setReadFilter(f); }}
                   className={cn("rounded px-2.5 py-1 text-xs font-medium capitalize", readFilter === f ? "bg-surface text-ink shadow-[var(--shadow-border)]" : "text-muted hover:text-ink")}
                 >
                   {f}
@@ -209,7 +206,7 @@ export function DigestApp() {
           {list.isError && <p className="text-sm text-danger">{list.error instanceof Error ? list.error.message : "Failed to load"}</p>}
           {!list.isLoading && shown.length === 0 && <p className="py-10 text-center text-sm text-muted">No releases in this window.</p>}
           <ul className="space-y-1.5">
-            {page.map((r) => {
+            {shown.map((r) => {
               const iso = releaseIso(r.postedDate, from);
               const read = isRead(source, r.prid);
               return (
@@ -226,7 +223,6 @@ export function DigestApp() {
               );
             })}
           </ul>
-          {shown.length > visible && <Button variant="outline" className="mt-3 w-full" onClick={() => setVisible((n) => n + PAGE)}>Show more · {shown.length - visible} left</Button>}
         </section>
       </div>
       {reader && (
