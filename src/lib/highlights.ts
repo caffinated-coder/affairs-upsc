@@ -139,7 +139,7 @@ export function exportHighlightsMarkdown(
       lines.push(`- ${h.text}`);
     }
   }
-  lines.push("", `---`, `_Exported ${new Date().toISOString().slice(0, 10)}_");
+  lines.push("", `---`, `_Exported ${new Date().toISOString().slice(0, 10)}_`);
   return lines.join("\n");
 }
 
