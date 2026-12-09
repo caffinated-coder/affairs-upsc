@@ -1,5 +1,5 @@
-import { shiftIsoDate, startOfIsoWeek, todayIst } from "./dates";
-import type { DigestSource } from "./types";
+import { shiftIsoDate, startOfIsoWeek, todayIst } from "./pib/dates";
+import type { DigestSource } from "./pib/types";
 
 const KEY = "affairs.reads.v1";
 type Store = { reads: Record<string, string>; totals: Record<string, number> };
