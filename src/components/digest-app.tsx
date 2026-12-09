@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ChevronLeft, ChevronRight, FileDown, Highlighter, Loader2, Search, X } from "lucide-react";
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Download, FileDown, Highlighter, Loader2, Search, Trash2, X } from "lucide-react";
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MinistryFilter } from "@/components/ministry-filter";
 import { ConsistencyHeatmap } from "@/components/consistency-heatmap";
@@ -18,7 +18,16 @@ import { clampIsoDate, clampRange, formatDisplayDate, formatMonthLabel, MAX_CUST
 import { ALL_DESK, releaseMatchesDesk, type DeskFilter } from "@/lib/pib/ministries";
 import { blocksOf, type DigestSource, type PibLang, type ReleaseArticle } from "@/lib/pib/types";
 import { dayStats, isRead, markRead, recordDayTotals, toggleRead } from "@/lib/reads";
-import { getHighlights, isHighlighted, toggleHighlight } from "@/lib/highlights";
+import {
+  addHighlight,
+  clearHighlights,
+  downloadText,
+  exportHighlightsMarkdown,
+  getHighlights,
+  removeHighlight,
+  segmentWithHighlights,
+  type Highlight,
+} from "@/lib/highlights";
 import { cn } from "@/lib/utils";
 
 const DigestCharts = lazy(() => import("@/components/digest-charts").then((m) => ({ default: m.DigestCharts })));
@@ -67,6 +76,8 @@ export function DigestApp() {
   const [showCharts, setShowCharts] = useState(false);
   const [readTick, setReadTick] = useState(0);
   const [hlTick, setHlTick] = useState(0);
+  const [selToolbar, setSelToolbar] = useState<{ text: string; x: number; y: number } | null>(null);
+  const articleRef = useRef<HTMLElement>(null);
   const search = useDeferredValue(q.trim().toLowerCase());
   const minDate = source === "pib" ? "2017-01-01" : source === "air" ? "2018-01-01" : "2003-01-01";
   const { from, to } = rangeFor(mode, focus, customFrom, customTo, minDate);
@@ -101,6 +112,37 @@ export function DigestApp() {
     recordDayTotals(source, counts);
     setReadTick((n) => n + 1);
   }, [list.data, source, from]);
+
+  // selection toolbar inside reader
+  useEffect(() => {
+    if (!reader) {
+      setSelToolbar(null);
+      return;
+    }
+    const onUp = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        setSelToolbar(null);
+        return;
+      }
+      const text = sel.toString().replace(/\s+/g, " ").trim();
+      if (text.length < 2) {
+        setSelToolbar(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const root = articleRef.current;
+      if (!root || !root.contains(range.commonAncestorContainer)) {
+        setSelToolbar(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      setSelToolbar({ text, x: rect.left + rect.width / 2, y: rect.top - 8 });
+    };
+    document.addEventListener("mouseup", onUp);
+    return () => document.removeEventListener("mouseup", onUp);
+  }, [reader]);
+
   const pdfMut = useMutation({
     mutationFn: async (prids: string[]) => {
       const articles = await fetchFor(source, prids.slice(0, MAX_PDF), lang);
@@ -116,13 +158,43 @@ export function DigestApp() {
     onSuccess: (article) => {
       if (article) { markRead(source, article.prid, releaseIso(article.postedDate, from)); setReadTick((n) => n + 1); }
       setReader(article);
+      setSelToolbar(null);
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not open"),
   });
   const toggle = (id: string) => setPicked((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else if (next.size < MAX_PDF) next.add(id); return next; });
   const step = (dir: number) => { if (mode === "month") setFocus(shiftMonth(focus, dir)); else setFocus(shiftIsoDate(focus, dir * (mode === "week" ? 7 : 1))); };
   const dateLabel = mode === "month" ? formatMonthLabel(Number(focus.slice(0, 4)), Number(focus.slice(5, 7))) : formatDisplayDate(from);
-  const readerHighlights = reader ? getHighlights(source, reader.prid) : [];
+  const readerHighlights: Highlight[] = reader ? getHighlights(source, reader.prid) : [];
+  // force re-read when hlTick changes
+  void hlTick;
+
+  const doHighlight = () => {
+    if (!reader || !selToolbar) return;
+    const h = addHighlight(source, reader.prid, selToolbar.text);
+    if (h) {
+      toast.success("Highlighted");
+      setHlTick((n) => n + 1);
+    } else {
+      toast.message("Already highlighted or too short");
+    }
+    setSelToolbar(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const doExport = () => {
+    if (!reader) return;
+    const md = exportHighlightsMarkdown(source, reader.prid, {
+      title: reader.title,
+      ministry: reader.ministry,
+      postedOn: reader.postedOn,
+      url: reader.url,
+    });
+    const safe = reader.title.slice(0, 40).replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-") || "highlights";
+    downloadText(`${safe}-highlights.md`, md);
+    toast.success("Exported highlights.md");
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -226,37 +298,36 @@ export function DigestApp() {
         </section>
       </div>
       {reader && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/40 p-3 sm:p-6" onClick={() => setReader(null)}>
-          <article className="mx-auto max-w-2xl rounded-xl bg-paper p-5 shadow-xl sm:p-8" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/40 p-3 sm:p-6" onClick={() => { setReader(null); setSelToolbar(null); }}>
+          <article
+            ref={articleRef}
+            className="relative mx-auto max-w-2xl rounded-xl bg-paper p-5 shadow-xl sm:p-8"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold tracking-wide text-accent uppercase">{reader.ministry}</p>
                 <h2 className="mt-1 font-display text-2xl leading-snug">{reader.title}</h2>
                 <p className="mt-1 text-sm text-muted">{reader.postedOn}</p>
               </div>
-              <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={() => setReader(null)} aria-label="Close"><X className="size-4" /></Button>
+              <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={() => { setReader(null); setSelToolbar(null); }} aria-label="Close"><X className="size-4" /></Button>
             </div>
             <p className="mb-3 flex items-center gap-1.5 text-xs text-muted">
-              <Highlighter className="size-3.5" /> Click a paragraph to highlight / unhighlight. Saved locally.
+              <Highlighter className="size-3.5" /> Select any text → Highlight. Saved in this browser.
             </p>
             <div className="space-y-4 text-[15px] leading-7 text-ink-soft">
               {blocksOf(reader).map((b, i) => {
                 if (b.type === "p") {
-                  const hl = isHighlighted(source, reader.prid, b.text);
+                  const segs = segmentWithHighlights(b.text, readerHighlights);
                   return (
-                    <p
-                      key={i}
-                      onClick={() => {
-                        toggleHighlight(source, reader.prid, b.text);
-                        setHlTick((n) => n + 1);
-                      }}
-                      className={cn(
-                        "cursor-pointer rounded-sm px-1 -mx-1 transition-colors",
-                        hl ? "bg-amber-200/70 dark:bg-amber-500/30" : "hover:bg-accent-soft/60",
+                    <p key={i} className="select-text">
+                      {segs.map((s, j) =>
+                        s.marked ? (
+                          <mark key={j} className="rounded-sm bg-amber-200/80 px-0.5 dark:bg-amber-500/35">{s.text}</mark>
+                        ) : (
+                          <span key={j}>{s.text}</span>
+                        ),
                       )}
-                      title={hl ? "Click to remove highlight" : "Click to highlight"}
-                    >
-                      {b.text}
                     </p>
                   );
                 }
@@ -287,19 +358,71 @@ export function DigestApp() {
             </div>
             {readerHighlights.length > 0 && (
               <div className="mt-6 rounded-lg border border-line bg-bg-warm p-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Your highlights ({readerHighlights.length})</p>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted">Highlights ({readerHighlights.length})</p>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={doExport}>
+                      <Download className="size-3" /> Export .md
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-xs text-danger"
+                      onClick={() => {
+                        clearHighlights(source, reader.prid);
+                        setHlTick((n) => n + 1);
+                        toast.message("Cleared highlights");
+                      }}
+                    >
+                      <Trash2 className="size-3" /> Clear
+                    </Button>
+                  </div>
+                </div>
                 <ul className="space-y-1.5 text-sm">
-                  {readerHighlights.map((t, i) => (
-                    <li key={i} className="line-clamp-2 rounded bg-amber-100/80 px-2 py-1 dark:bg-amber-500/20">{t}</li>
+                  {readerHighlights.map((h) => (
+                    <li key={h.id} className="flex items-start gap-2 rounded bg-amber-100/80 px-2 py-1.5 dark:bg-amber-500/20">
+                      <span className="min-w-0 flex-1">{h.text}</span>
+                      <button
+                        type="button"
+                        className="mt-0.5 shrink-0 text-muted hover:text-danger"
+                        title="Remove"
+                        onClick={() => {
+                          removeHighlight(source, reader.prid, h.id);
+                          setHlTick((n) => n + 1);
+                        }}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </li>
                   ))}
                 </ul>
               </div>
             )}
-            <div className="mt-6 flex gap-2">
+            <div className="mt-6 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => pdfMut.mutate([reader.prid])}>Download PDF</Button>
+              {readerHighlights.length > 0 && (
+                <Button size="sm" variant="outline" onClick={doExport}>
+                  <Download className="size-3.5" /> Highlights .md
+                </Button>
+              )}
               {reader.url ? <a className="inline-flex h-9 items-center rounded-sm border border-line px-3 text-sm" href={reader.url} target="_blank" rel="noreferrer">Source</a> : null}
             </div>
           </article>
+          {selToolbar && (
+            <div
+              className="fixed z-[60] -translate-x-1/2 -translate-y-full"
+              style={{ left: selToolbar.x, top: selToolbar.y }}
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <button
+                type="button"
+                onClick={doHighlight}
+                className="flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-xs font-medium text-paper shadow-lg hover:bg-ink/90"
+              >
+                <Highlighter className="size-3.5" /> Highlight
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
