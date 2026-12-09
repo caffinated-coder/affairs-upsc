@@ -52,7 +52,6 @@ function load(): Store {
     }
     const parsed = JSON.parse(raw) as Store;
     if (!parsed || typeof parsed !== "object") return empty();
-    // normalize entries
     const out: Store = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (!Array.isArray(v)) continue;
@@ -96,7 +95,6 @@ export function addHighlight(source: DigestSource, prid: string, text: string): 
   const store = load();
   const key = idKey(source, prid);
   const list = store[key] ?? [];
-  // avoid exact duplicates
   if (list.some((h) => h.text === trimmed)) return null;
   const h: Highlight = { id: uid(), text: trimmed, createdAt: Date.now() };
   store[key] = [...list, h];
@@ -118,12 +116,6 @@ export function clearHighlights(source: DigestSource, prid: string) {
   const store = load();
   delete store[idKey(source, prid)];
   save(store);
-}
-
-/** Render paragraph text with <mark> around known highlight snippets (longest-first). */
-export function markText(text: string, highlights: Highlight[]): React.ReactNode[] {
-  // kept pure — caller can use a simple split approach
-  return [text];
 }
 
 export function exportHighlightsMarkdown(
@@ -164,7 +156,6 @@ export function downloadText(filename: string, content: string) {
 /** Split a paragraph into segments, marking those that match highlight texts. */
 export function segmentWithHighlights(text: string, highlights: Highlight[]): { text: string; marked: boolean }[] {
   if (!highlights.length) return [{ text, marked: false }];
-  // longest first to prefer specific matches
   const sorted = [...highlights].sort((a, b) => b.text.length - a.text.length);
   type Seg = { text: string; marked: boolean };
   let segs: Seg[] = [{ text, marked: false }];
